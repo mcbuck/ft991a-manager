@@ -18,6 +18,14 @@ class IfParsing(unittest.TestCase):
         self.assertEqual((st.channel, st.mode_name, st.where, st.tone_mode, st.shift),
                          (3, "FM", "MEMORY", 2, 2))
 
+    def test_real_answers(self):
+        # read from Michael's FT-991A, 2026-12-19 (radio on 7.000 MHz LSB, VFO)
+        st = RadioState.parse_if("IF001007000000+000000100000;")
+        self.assertEqual((st.channel, st.freq_hz, st.mode_name, st.where), (1, 7_000_000, "LSB", "VFO"))
+        self.assertEqual(int("SM0003;"[3:6]), 3)
+        self.assertEqual(int("AG0072;"[3:6]), 72)
+        self.assertEqual(int("RM5000;"[3:6]), 0)
+
     def test_smeter_text(self):
         self.assertEqual(smeter_text(0), "S0")
         self.assertEqual(smeter_text(130), "S9")
