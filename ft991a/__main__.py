@@ -1,9 +1,10 @@
 """Entry point.
 
-  python -m ft991a                 open the GUI
+  python -m ft991a                 open the GUI (Qt front panel; falls back to the classic GUI)
+  python -m ft991a classic         open the classic tkinter GUI
   python -m ft991a info            read-only: check the link, show VFO-A
   python -m ft991a backup          read-only: save all memories + menus to backups/
-Options for info/backup: --port COM4 --baud 4800
+Options for info/backup: --port COM4 --baud 4800   (--port DEMO uses a simulated radio)
 """
 import argparse
 import sys
@@ -11,11 +12,18 @@ import sys
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="ft991a")
-    p.add_argument("action", nargs="?", default="gui", choices=["gui", "info", "backup"])
+    p.add_argument("action", nargs="?", default="gui", choices=["gui", "classic", "info", "backup"])
     p.add_argument("--port", default="COM4")
     p.add_argument("--baud", type=int, default=4800)
     a = p.parse_args(argv)
     if a.action == "gui":
+        try:
+            from .qt.app import run
+        except ImportError as e:     # PySide6 not installed yet
+            print(f"Qt GUI unavailable ({e}); opening the classic GUI.", file=sys.stderr)
+            from .gui import run
+        return run()
+    if a.action == "classic":
         from .gui import run
         return run()
 

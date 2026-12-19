@@ -11,7 +11,7 @@ import time
 import serial
 from serial.tools import list_ports
 
-from .memory import MemoryChannel, CHANNELS
+from .memory import MemoryChannel, CHANNELS, MODES
 from .menu_defs import MENU
 
 RADIO_ID = "0670"          # FT-991 / FT-991A answer to "ID;"
@@ -21,6 +21,14 @@ BAUD_RATES = (4800, 9600, 19200, 38400)   # menu 031 CAT RATE
 # (031 rate, 032 timeout, 033 RTS) or they are read-only (087 radio ID).
 PROTECTED_MENUS = {31: "changes the CAT link itself", 32: "changes the CAT link itself",
                    33: "changes the CAT link itself", 87: "read-only (radio ID)"}
+
+
+DEMO_PORT = "DEMO"         # a simulated radio, for trying the app without hardware
+
+# RM meter selectors (FT-991A CAT reference, RM command)
+METERS = {"S": None, "COMP": 3, "ALC": 4, "PO": 5, "SWR": 6}
+# Front-panel level controls: CAT command, max raw value
+LEVELS = {"AF": ("AG0", 255), "RF": ("RG0", 255), "SQL": ("SQ0", 100)}
 
 
 class RadioError(Exception):
@@ -44,9 +52,13 @@ class Radio:
 
     # ---- link -----------------------------------------------------------
     def open(self):
-        self.ser = serial.Serial(self.port, self.baud, bytesize=8, parity="N",
-                                 stopbits=serial.STOPBITS_TWO, timeout=self.timeout,
-                                 rtscts=False)
+        if self.port.upper() == DEMO_PORT:
+            from .sim import FakeSerial
+            self.ser = FakeSerial()
+        else:
+            self.ser = serial.Serial(self.port, self.baud, bytesize=8, parity="N",
+                                     stopbits=serial.STOPBITS_TWO, timeout=self.timeout,
+                                     rtscts=False)
         time.sleep(0.1)
         rid = self.command("ID;")
         if rid != f"ID{RADIO_ID};":
@@ -97,6 +109,50 @@ class Radio:
     def vfo_or_memory(self) -> str:
         """IF answer P7: 0 VFO, 1 memory, 2 memory tune, 3 QMB, 4 QMB-MT, 5 PMS, 6 HOME."""
         return self.command("IF;")[22]
+
+    # ---- live state (read-only polling) -----------------------------------
+    def read_state(self) -> "RadioState":
+        return RadioState.parse_if(self.command("IF;"))
+
+    def read_smeter(self) -> int:
+        """Raw S-meter, 0-255 (SM0;)."""
+        return int(self.command("SM0;")[3:6])
+
+    def read_meter(self, kind: str) -> int:
+        """Raw 0-255 reading of an RM meter (PO, SWR, ALC, COMP) or the S-meter."""
+        sel = METERS[kind]
+        if sel is None:
+            return self.read_smeter()
+        ans = self.command(f"RM{sel};")
+        return int(ans[3:6])
+
+    def is_transmitting(self) -> bool:
+        return self.command("TX;")[2:3] in ("1", "2")
+
+    def read_level(self, name: str) -> int:
+        cmd, _mx = LEVELS[name]
+        return int(self.command(f"{cmd};")[3:6])
+
+    # ---- live control (only with writes allowed) ----------------------------
+    # These change what the radio is doing right now, not stored memories or menus.
+    def set_vfo_a(self, hz: int):
+        self._require_writes()
+        if not 30_000 <= hz <= 470_000_000:
+            raise RadioError(f"{hz} Hz is outside the FT-991A's range")
+        self.command(f"FA{hz:09d};", expect_answer=False)
+
+    def recall_memory(self, ch: int):
+        """Like turning to a memory channel on the radio (MC command)."""
+        self._require_writes()
+        if ch not in CHANNELS:
+            raise RadioError(f"No memory channel {ch}")
+        self.command(f"MC{ch:03d};", expect_answer=False)
+
+    def set_level(self, name: str, value: int):
+        self._require_writes()
+        cmd, mx = LEVELS[name]
+        value = max(0, min(mx, int(value)))
+        self.command(f"{cmd}{value:03d};", expect_answer=False)
 
     # ---- memories -------------------------------------------------------
     def read_memory(self, ch: int) -> MemoryChannel | None:
@@ -160,6 +216,53 @@ class Radio:
             if progress:
                 progress(i + 1, len(MENU))
         return out
+
+
+class RadioState:
+    """What the radio is doing now, from the IF answer.
+
+    IF layout (same fields as MT, no tag): IF ccc fffffffff [+-]oooo r t m v n 00 s ;
+    """
+    __slots__ = ("channel", "freq_hz", "clar_offset", "rx_clar", "tx_clar", "mode", "vfo_mem",
+                 "tone_mode", "shift")
+
+    VFO_MEM = {"0": "VFO", "1": "MEMORY", "2": "MEM TUNE", "3": "QMB", "4": "QMB-MT",
+               "5": "PMS", "6": "HOME"}
+
+    @classmethod
+    def parse_if(cls, ans: str) -> "RadioState":
+        if not (ans.startswith("IF") and ans.endswith(";")) or len(ans) < 28:
+            raise RadioError(f"Bad IF answer: {ans!r}")
+        st = cls()
+        st.channel = int(ans[2:5])
+        st.freq_hz = int(ans[5:14])
+        st.clar_offset = int(ans[14:19])
+        st.rx_clar = ans[19] == "1"
+        st.tx_clar = ans[20] == "1"
+        st.mode = ans[21]
+        st.vfo_mem = ans[22]
+        st.tone_mode = int(ans[23])
+        st.shift = int(ans[26])
+        return st
+
+    @property
+    def mode_name(self):
+        return MODES.get(self.mode, f"?{self.mode}")
+
+    @property
+    def where(self):
+        return self.VFO_MEM.get(self.vfo_mem, "?")
+
+    @property
+    def in_vfo(self):
+        return self.vfo_mem == "0"
+
+
+def smeter_text(raw: int) -> str:
+    """Approximate S units from the raw 0-255 S-meter (S9 is about 130 on Yaesu radios)."""
+    if raw <= 130:
+        return f"S{round(raw / 130 * 9)}"
+    return f"S9+{round((raw - 130) / 125 * 60)}"
 
 
 def normalize_menu_value(value: str, current: str) -> str:
