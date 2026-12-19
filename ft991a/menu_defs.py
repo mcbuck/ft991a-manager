@@ -41,7 +41,7 @@ MENU = {
     33: ('CAT RTS', '0: DISABLE  1: ENABLE', 1),
     34: ('MEM GROUP', '0: DISABLE  1: ENABLE', 1),
     35: ('QUICK SPLIT FREQ', '-20 kHz ~ +00 (or -00) ~ +20 kHz (P2= -20 ~ +00 or -00 ~ +20)', 3),
-    36: ('TX TOT 0 (OFF) ~ 30 min (P2=', '00 ~ 30)', 2),
+    36: ('TX TOT', '0 (OFF) ~ 30 min (P2= 00 ~ 30)', 2),
     37: ('MIC SCAN', '0: DISABLE  1: ENABLE', 1),
     38: ('MIC SCAN RESUME', '0: PAUSE  1: TIME', 1),
     39: ('REF FREQ ADJ', '-25 ~ +00 (or -00) ~ +25  (P2= -25 ~ +00 or -00 ~ +25)', 3),
